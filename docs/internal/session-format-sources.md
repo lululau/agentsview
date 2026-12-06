@@ -5463,7 +5463,9 @@ schemas keep their existing ordering behavior.
   through capture, object storage, PostgreSQL job leases, and the hosted
   worker to its projection boundary in
   `TestRawCapturedSourcesReachHostedWorker`. No producer schema change is
-  inferred.
+  inferred. Remote sync exports `db/db.sqlite` as a curated SQLite online
+  backup, including committed WAL data in one standalone database; the ZCode
+  remote sync tests cover resolution, transfer, and mirror cleanup.
 
 ## Goose (`goose`)
 

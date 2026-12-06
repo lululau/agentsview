@@ -40,6 +40,27 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
+func TestHumaListRemoteSyncHosts(t *testing.T) {
+	f := newSyncRouteFixture(t, withRemoteHosts(
+		config.RemoteHost{Host: "example", Transport: config.RemoteTransportHTTP, URL: "https://example.invalid", Token: "secret-token"},
+		config.RemoteHost{Host: "other", Destination: "deploy@example.invalid"},
+	))
+	w := serveJSON(t, f.handler, http.MethodGet, "/api/v1/sync/remotes", nil)
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	assert.NotContains(t, w.Body.String(), `"token"`)
+	assert.NotContains(t, w.Body.String(), "example.invalid")
+	assert.NotContains(t, w.Body.String(), "destination")
+	response := decodeRecorder[remoteSyncHostsResponse](t, w)
+	assert.Equal(t, []remoteSyncHostInfo{{Host: "example"}, {Host: "other"}}, response.Hosts)
+
+	empty := newSyncRouteFixture(t)
+	w = serveJSON(t, empty.handler, http.MethodGet, "/api/v1/sync/remotes", nil)
+	require.Equal(t, http.StatusOK, w.Code)
+	response = decodeRecorder[remoteSyncHostsResponse](t, w)
+	assert.NotNil(t, response.Hosts)
+	assert.Empty(t, response.Hosts)
+}
+
 type syncRouteFixture struct {
 	dir       string
 	dbPath    string
@@ -1211,6 +1232,30 @@ func TestRunRemoteSyncRequestRebuildContinuesAfterDNSFailure(t *testing.T) {
 	}
 }
 
+func TestRunRemoteSyncRequestRebuildReportsUnavailableWhenRequested(t *testing.T) {
+	f := newSyncRouteFixture(t, withStaleDB())
+	prepare := prepareHTTPRebuild
+	stubPrepareHTTPRebuild(t, func(ctx context.Context, syncs []remotesync.RemoteSync) (preparedHTTPRebuild, error) {
+		for i := range syncs {
+			source := syncs[i].Source.(remotesync.HTTPSource)
+			source.Client = &http.Client{Transport: offlineRemoteTransport{}}
+			syncs[i].Source = source
+		}
+		return prepare(ctx, syncs)
+	})
+	response := f.srv.runRemoteSyncRequest(t.Context(), f.db, f.srv.syncEngineForLocal(t.Context(), f.db),
+		remoteSyncRequest{IncludeLocal: true, ReportUnavailable: true, Hosts: []config.RemoteHost{{Host: "offline", URL: "http://offline.invalid", Destination: "private-destination", Token: "token"}}}, nil)
+	require.Empty(t, response.Error)
+	require.Len(t, response.Failures, 1)
+	assert.Equal(t, config.RemoteHost{Host: "offline"}, response.Failures[0].Host)
+	body, err := json.Marshal(response)
+	require.NoError(t, err)
+	assert.NotContains(t, string(body), "offline.invalid")
+	assert.NotContains(t, string(body), "private-destination")
+	assert.NotContains(t, string(body), `"token"`)
+	assert.NotNil(t, response.LocalStats)
+}
+
 func TestRunRemoteSyncRequestIncrementalKeepsActiveHTTPPath(t *testing.T) {
 	f := newSyncRouteFixture(t)
 	prepareCalls := 0
@@ -1274,6 +1319,21 @@ func TestRunRemoteSyncRequestConfiguredSkipsOfflineHTTPHost(t *testing.T) {
 	assert.Contains(t, progress, syncpkg.Progress{
 		Detail: "Skipped offline remote host offline",
 	})
+}
+
+func TestHumaSyncRemotesExplicitScopeReportsOffline(t *testing.T) {
+	f := newSyncRouteFixture(t, withRemoteHosts(config.RemoteHost{Host: "offline", Transport: config.RemoteTransportHTTP, URL: "http://offline.invalid", Token: "token"}))
+	stubRunRemoteHostSync(t, func(context.Context, config.RemoteHost, bool) (remotesync.SyncStats, error) {
+		return remotesync.SyncStats{}, syscall.ETIMEDOUT
+	})
+	w := serveJSON(t, f.handler, http.MethodPost, "/api/v1/sync/remotes", map[string]any{
+		"include_local": true, "full": false, "report_unavailable": true,
+		"hosts": []map[string]string{{"host": "offline"}},
+	})
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	response := decodeRecorder[remoteSyncResponse](t, w)
+	require.Len(t, response.Failures, 1)
+	assert.Equal(t, "offline", response.Failures[0].Host.Host)
 }
 
 func TestRunRemoteSyncRequestExplicitHostKeepsOfflineFailure(t *testing.T) {

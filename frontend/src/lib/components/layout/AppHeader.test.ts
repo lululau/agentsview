@@ -107,6 +107,8 @@ describe("AppHeader export actions", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(sync, "loadConfiguredRemoteHosts").mockResolvedValue();
+    sync.configuredRemoteHosts = [];
     sessions.activeSessionId = "sess-123";
     sessions.sessions = [testSession()];
     sync.serverVersion = null;
@@ -134,6 +136,23 @@ describe("AppHeader export actions", () => {
     settings.loaded = false;
     settings.readOnly = false;
     settings.error = null;
+    vi.restoreAllMocks();
+  });
+
+  it("offers all configured hosts and individual host scopes", async () => {
+    sync.serverVersion = {} as typeof sync.serverVersion;
+    sync.configuredRemoteHosts = ["alpha", "beta"];
+    const trigger = vi.spyOn(sync, "triggerRemoteSync").mockReturnValue(true);
+    component = mount(AppHeader, { target: document.body });
+    await tick();
+    document.querySelector<HTMLButtonElement>('button[aria-label="Choose sync scope"]')!.click();
+    await tick();
+    menuItem("Sync alpha only")!.click();
+    expect(trigger).toHaveBeenCalledWith(["alpha"], false);
+    document.querySelector<HTMLButtonElement>('button[aria-label="Choose sync scope"]')!.click();
+    await tick();
+    menuItem("Sync all (local + remotes)")!.click();
+    expect(trigger).toHaveBeenCalledWith(["alpha", "beta"], true);
   });
 
   it.each([

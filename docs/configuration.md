@@ -2862,7 +2862,24 @@ Check sync status:
 curl http://127.0.0.1:8080/api/v1/sync/status
 ```
 
-The JSON response includes `startup_pending`, `archive_stale`, and
+List configured remote host names, then request a pull from one or more of them:
+
+```bash
+curl http://127.0.0.1:8080/api/v1/sync/remotes
+curl -X POST http://127.0.0.1:8080/api/v1/sync/remotes \
+  -H 'Content-Type: application/json' \
+  -d '{"full": false, "include_local": true, "hosts": [{"host": "example"}]}'
+```
+
+The list contains host names only. The server resolves each name against its
+configuration and keeps connection details and tokens server-side. Set
+`include_local` to sync local files as well. Set `report_unavailable` to `true`
+to include offline hosts in the `failures` array when a local sync also runs;
+otherwise those hosts are skipped. The response can contain a top-level `error`
+and per-host `failures`; request `Accept: text/event-stream` to receive progress
+and the final response as SSE events.
+
+The status JSON response includes `startup_pending`, `archive_stale`, and
 `upgrade_pending`, `writes_paused`, and (starting with daemon API 15)
 `sync_pending` alongside sync progress. See the
 [session usage contract](/docs/session-api/#agentsview-session-usage) for how

@@ -6,6 +6,8 @@ import type {
   SyncSyncStats as SyncStats,
   DbInsight as Insight,
   GenerateInsightRequest,
+  RemoteSyncRequest,
+  RemoteSyncResponse,
 } from "./generated/index.js";
 import {
   SyncService,
@@ -67,17 +69,17 @@ export async function consumeEvents<T>(
   }
 }
 
-function streamSyncSSE(
+function streamSyncSSE<T>(
   request: (signal: AbortSignal) => Promise<Response>,
   onProgress?: (p: SyncProgress) => void,
-): SyncHandle {
+): { abort: () => void; done: Promise<T> } {
   const controller = new AbortController();
   const done = request(controller.signal).then((response) =>
-    consumeEvents<SyncStats>(
+    consumeEvents<T>(
       response,
       ({ event, data }) => {
         if (event === "progress") onProgress?.(parseContractJson<SyncProgress>(data));
-        if (event === "done") return parseContractJson<SyncStats>(data);
+        if (event === "done") return parseContractJson<T>(data);
         if (event === "error") {
           // The stream already returned 200, so the failure carries only its code.
           const failure: unknown = JSON.parse(data);
@@ -93,11 +95,22 @@ function streamSyncSSE(
 }
 
 export function triggerSync(onProgress?: (p: SyncProgress) => void): SyncHandle {
-  return streamSyncSSE((signal) => SyncService.postApiV1Sync(undefined, { signal }), onProgress);
+  return streamSyncSSE<SyncStats>(
+    (signal) => SyncService.postApiV1Sync(undefined, { signal }),
+    onProgress,
+  );
 }
 
 export function triggerResync(onProgress?: (p: SyncProgress) => void): SyncHandle {
-  return streamSyncSSE((signal) => SyncService.postApiV1Resync({ signal }), onProgress);
+  return streamSyncSSE<SyncStats>((signal) => SyncService.postApiV1Resync({ signal }), onProgress);
+}
+
+export function triggerRemoteSync(body: RemoteSyncRequest, onProgress?: (p: SyncProgress) => void) {
+  return streamSyncSSE<RemoteSyncResponse>(
+    (signal) =>
+      SyncService.postApiV1SyncRemotes(body, { signal, headers: { Accept: "text/event-stream" } }),
+    onProgress,
+  );
 }
 
 /** Event payload for /api/v1/events data_changed frames. */

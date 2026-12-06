@@ -3367,5 +3367,8 @@
   "session_toc_search": "Rechercher dans les prompts",
   "session_toc_no_match": "Aucun prompt ne correspond",
   "shortcuts_toggle_session_toc": "Aller à un prompt",
-  "session_diagnostics_hide": "Masquer les diagnostics"
+  "session_diagnostics_hide": "Masquer les diagnostics",
+  "header_actions_sync_scope": "Choisir la portée de synchronisation",
+  "header_actions_sync_all_hosts": "Tout synchroniser (local + distants)",
+  "header_actions_sync_host": "Synchroniser uniquement {host}"
 }

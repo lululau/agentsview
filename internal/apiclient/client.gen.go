@@ -32085,6 +32085,9 @@ type RemoteSyncRequest struct {
 	Hosts            []ConfigRemoteHost `json:"hosts" validate:"required"`
 	IncludeLocal     bool               `json:"include_local"`
 	LocalChangesOnly *bool              `json:"local_changes_only,omitempty"`
+
+	// ReportUnavailable Report offline hosts as failures instead of silently skipping them during a local sync
+	ReportUnavailable *bool `json:"report_unavailable,omitempty"`
 }
 
 func (r RemoteSyncRequest) Validate() error {

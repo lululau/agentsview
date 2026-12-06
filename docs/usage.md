@@ -24,7 +24,8 @@ The dashboard header gives you quick access to common controls:
   one project. Each entry shows its session count. Use the arrow keys to
   navigate, press Enter to select, and press Escape to close.
 - **Search bar.** Opens the command palette (`Cmd+K`).
-- **Sync button.** Runs a manual sync of your session files.
+- **Sync button.** Runs a manual sync of your session files. Its scope menu also
+  offers configured [remote hosts](/docs/remote-access/).
 - **Theme toggle.** Switches between light and dark mode.
 - **More actions → Import conversations.** Opens the
   [Chat Import](/docs/chat-import/) dialog.
@@ -1566,7 +1567,10 @@ in real time. The status bar displays sync status:
   automatically. Hover over it to see the exact sync timestamp.
 
 Press `r` to run a manual sync. The sync button in the header spins while
-syncing.
+syncing. When remote hosts are configured, use the adjacent scope menu to sync
+local files and all remote hosts, or to sync one remote host alone. The menu is
+unavailable on read-only and archive-only servers. Sync errors appear in the
+status bar; select a remote host's error there to see its details.
 
 If the frontend and backend versions differ, the status bar displays a red
 version mismatch warning. Click it to reload.

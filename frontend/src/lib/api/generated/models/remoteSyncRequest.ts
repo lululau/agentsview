@@ -8,4 +8,6 @@ export interface RemoteSyncRequest {
   hosts: ConfigRemoteHost[];
   include_local: boolean;
   local_changes_only?: boolean;
+  /** Report offline hosts as failures instead of silently skipping them during a local sync */
+  report_unavailable?: boolean;
 }

@@ -161,6 +161,18 @@ func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 				}
 				continue
 			}
+			if def.Type == parser.AgentZCode {
+				root, targetFiles, err := resolveZcodeTarget(dir)
+				if err != nil {
+					return TargetSet{}, err
+				}
+				// Configured parent and db roots can name the same database.
+				if root != "" && !slices.Contains(dirs[def.Type], root) {
+					dirs[def.Type] = append(dirs[def.Type], root)
+					files[def.Type] = append(files[def.Type], targetFiles...)
+				}
+				continue
+			}
 			if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 				continue
 			}
@@ -533,7 +545,8 @@ func resolveAgentHasOnDiskSource(def parser.AgentDef) bool {
 	if def.RemoteHostSyncBlocked() {
 		return false
 	}
-	if !def.FileBased {
+	// ZCode is provider-authoritative but its database is an on-disk source.
+	if !def.FileBased && def.Type != parser.AgentZCode {
 		return false
 	}
 	switch parser.ProviderMigrationModes()[def.Type] {
@@ -839,6 +852,28 @@ func resolveZedTarget(root string) (string, []string, error) {
 		return "", nil, err
 	}
 	dbPath := filepath.Join(root, parser.ZedThreadsDBRelPath)
+	ok, err = curatedFileOrMissing(root, dbPath)
+	if err != nil || !ok {
+		return "", nil, err
+	}
+	return root, []string{dbPath}, nil
+}
+
+// resolveZcodeTarget follows the provider's configured-root mapping and exports
+// only its database, not other files in the application data directory.
+func resolveZcodeTarget(root string) (string, []string, error) {
+	root = filepath.Clean(root)
+	if root == "." {
+		return "", nil, nil
+	}
+	if filepath.Base(root) != "db" {
+		root = filepath.Join(root, "db")
+	}
+	ok, err := curatedRoot(root)
+	if err != nil || !ok {
+		return "", nil, err
+	}
+	dbPath := filepath.Join(root, parser.ZCodeDBName)
 	ok, err = curatedFileOrMissing(root, dbPath)
 	if err != nil || !ok {
 		return "", nil, err
@@ -1342,6 +1377,8 @@ func sessionFileShape(agent parser.AgentType, root, rel string) bool {
 		return false
 	case parser.AgentZed:
 		return filepath.ToSlash(filepath.Clean(rel)) == parser.ZedThreadsDBRelPath
+	case parser.AgentZCode:
+		return filepath.ToSlash(filepath.Clean(rel)) == parser.ZCodeDBName
 	default:
 		return rooCodeSessionFileShape(rel)
 	}

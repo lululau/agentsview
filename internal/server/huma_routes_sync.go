@@ -32,6 +32,7 @@ func (s *Server) registerSyncRoutes() {
 	s.stream(group, http.MethodPost, "/sync/remotes",
 		"Sync remote hosts", s.humaSyncRemotes, streamJSONResponseSchema("RemoteSyncResponse"),
 	)
+	s.get(group, "/sync/remotes", "List configured remote sync hosts", s.humaListRemoteSyncHosts)
 	registerRoute(group, http.MethodPost, "/sessions/sync", "Sync a session", s.humaSyncSession, func(op *huma.Operation) {
 		op.Description = "A usage refresh refused before acquiring the parent sync lock returns HTTP 409 with code session_refresh_not_started. Other conflicts do not carry this code."
 	})
@@ -80,8 +81,9 @@ type remoteSyncRequest struct {
 	// LocalChangesOnly limits the local part of an include_local request to
 	// the changes the daemon's file watchers collected, as changes_only does
 	// for /sync.
-	LocalChangesOnly bool                `json:"local_changes_only,omitempty"`
-	Hosts            []config.RemoteHost `json:"hosts"`
+	LocalChangesOnly  bool                `json:"local_changes_only,omitempty"`
+	ReportUnavailable bool                `json:"report_unavailable,omitempty" doc:"Report offline hosts as failures instead of silently skipping them during a local sync"`
+	Hosts             []config.RemoteHost `json:"hosts"`
 }
 
 // archiveBusyCode marks a sync error caused by another connection holding a
@@ -117,6 +119,24 @@ func (s *Server) requireArchiveRebuilt() error {
 	return errors.New("the required archive rebuild did not complete, so " +
 		"sessions that need the new parsers may be missing; check the " +
 		"server log for the reason, then run Sync again")
+}
+
+// Only host names are needed to select configured hosts; connection settings and
+// credentials remain on the server.
+type remoteSyncHostInfo struct {
+	Host string `json:"host"`
+}
+
+type remoteSyncHostsResponse struct {
+	Hosts []remoteSyncHostInfo `json:"hosts"`
+}
+
+func (s *Server) humaListRemoteSyncHosts(_ context.Context, _ *emptyInput) (*jsonOutput[remoteSyncHostsResponse], error) {
+	hosts := make([]remoteSyncHostInfo, 0, len(s.cfg.RemoteHosts))
+	for _, host := range s.cfg.RemoteHosts {
+		hosts = append(hosts, remoteSyncHostInfo{Host: host.Host})
+	}
+	return &jsonOutput[remoteSyncHostsResponse]{Body: remoteSyncHostsResponse{Hosts: hosts}}, nil
 }
 
 type remoteSyncFailure struct {
@@ -788,7 +808,7 @@ func (s *Server) runRemoteSyncRequest(
 			flushErr = err
 			// The remote hosts sync on their own, and an offline host is
 			// skipped as it is when they run after a local pass.
-			fullLocal, skipUnavailable = false, true
+			fullLocal, skipUnavailable = false, !req.ReportUnavailable
 		}
 	}
 	if fullLocal {
@@ -824,6 +844,13 @@ func (s *Server) runRemoteSyncRequest(
 					if err != nil {
 						return syncpkg.RebuildOptions{}, prepared, err
 					}
+					if req.ReportUnavailable {
+						for _, host := range req.Hosts {
+							if slices.Contains(options.UnavailableContributorIDPrefixes, remotesync.HostIDPrefix(host.Host)) {
+								failures = append(failures, remoteSyncFailure{Host: remoteSyncFailureHost(host), Err: "remote host is offline"})
+							}
+						}
+					}
 					return options,
 						&preparedHTTPRebuildLease{
 							prepared: prepared,
@@ -842,7 +869,7 @@ func (s *Server) runRemoteSyncRequest(
 						return nil
 					}
 					failures, remoteStats, blocked = s.runRemoteSyncHosts(
-						ctx, local, req.Hosts, forceFull, progress, true,
+						ctx, local, req.Hosts, forceFull, progress, !req.ReportUnavailable,
 					)
 					return blocked
 				},

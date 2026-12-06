@@ -3330,5 +3330,8 @@
   "session_toc_search": "Sorğularda axtar",
   "session_toc_no_match": "Uyğun sorğu yoxdur",
   "shortcuts_toggle_session_toc": "Sorğuya keç",
-  "session_diagnostics_hide": "Diaqnostikanı gizlət"
+  "session_diagnostics_hide": "Diaqnostikanı gizlət",
+  "header_actions_sync_scope": "Sinxronlaşdırma əhatəsini seçin",
+  "header_actions_sync_all_hosts": "Hamısını sinxronlaşdır (yerli + uzaq)",
+  "header_actions_sync_host": "Yalnız {host} sinxronlaşdır"
 }

@@ -3341,5 +3341,8 @@
   "session_toc_search": "Search prompts",
   "session_toc_no_match": "No prompts match",
   "shortcuts_toggle_session_toc": "Jump to a prompt",
-  "session_diagnostics_hide": "Hide diagnostics"
+  "session_diagnostics_hide": "Hide diagnostics",
+  "header_actions_sync_scope": "Choose sync scope",
+  "header_actions_sync_all_hosts": "Sync all (local + remotes)",
+  "header_actions_sync_host": "Sync {host} only"
 }

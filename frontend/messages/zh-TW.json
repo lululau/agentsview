@@ -3219,5 +3219,8 @@
   "session_toc_search": "搜尋提示",
   "session_toc_no_match": "沒有相符的提示",
   "shortcuts_toggle_session_toc": "跳至提示",
-  "session_diagnostics_hide": "隱藏診斷"
+  "session_diagnostics_hide": "隱藏診斷",
+  "header_actions_sync_scope": "選擇同步範圍",
+  "header_actions_sync_all_hosts": "全部同步(本機 + 遠端)",
+  "header_actions_sync_host": "僅同步 {host}"
 }

@@ -1,6 +1,12 @@
 import { supportsLiveSessionUpdates } from "../api/remoteVersion.js";
 import type { LiveSource } from "../api/client.js";
-import { triggerResync, triggerSync, watchSession, type SyncHandle } from "../api/client.js";
+import {
+  triggerRemoteSync,
+  triggerResync,
+  triggerSync,
+  watchSession,
+  type SyncHandle,
+} from "../api/client.js";
 import { MetadataService, SyncService } from "../api/generated/index";
 import { ApiError, isAbortError, isRemoteConnection } from "../api/runtime.js";
 import { failureMessage } from "../utils/failure.js";
@@ -60,6 +66,7 @@ class SyncStore {
   writesPaused: boolean = $state(false);
 
   remoteHosts: RemoteHostStatus[] = $state([]);
+  configuredRemoteHosts: string[] = $state([]);
   syncing: boolean = $state(false);
   // Message from the last sync or resync that failed, cleared when one
   // succeeds. The header Sync button has no other place to report it.
@@ -133,6 +140,8 @@ class SyncStore {
   private statusHydrated = false;
   private pendingHydration = false;
   private statusProgressActive = false;
+  private configuredHostsGeneration = 0;
+  private configuredHostsNeedsRetry = false;
 
   /** Register a callback invoked after any sync completes. */
   onSyncComplete(listener: SyncCompleteListener) {
@@ -193,6 +202,7 @@ class SyncStore {
       const status = await SyncService.getApiV1SyncStatus();
       this.markRemoteReachable(true);
       this.failedReads.status = null;
+      if (this.configuredHostsNeedsRetry) void this.loadConfiguredRemoteHosts();
       if (this.serverVersion === null) {
         await this.loadVersion({ updateBackendHealth: false });
       }
@@ -326,6 +336,57 @@ class SyncStore {
     this.runSync(this.archiveStale ? triggerResync : syncOrRebuild, onComplete);
   }
 
+  async loadConfiguredRemoteHosts(clear = false) {
+    const generation = ++this.configuredHostsGeneration;
+    this.configuredHostsNeedsRetry = false;
+    if (clear) this.configuredRemoteHosts = [];
+    try {
+      const response = await SyncService.getApiV1SyncRemotes();
+      if (generation === this.configuredHostsGeneration) {
+        this.configuredRemoteHosts = [...new Set(response.hosts.map((host) => host.host))];
+      }
+    } catch (error) {
+      if (generation === this.configuredHostsGeneration) {
+        if (error instanceof ApiError && error.status === 404) return;
+        this.configuredHostsNeedsRetry = true;
+        console.warn("Failed to load configured remote hosts:", error);
+      }
+    }
+  }
+
+  triggerRemoteSync(hosts: string[], includeLocal: boolean): boolean {
+    if (this.readOnly || this.archiveOnly || hosts.length === 0) return false;
+    return this.runSync((onProgress) => {
+      const handle = triggerRemoteSync(
+        {
+          full: false,
+          include_local: includeLocal,
+          report_unavailable: true,
+          hosts: hosts.map((host) => ({ host })),
+        },
+        onProgress,
+      );
+      return {
+        abort: handle.abort,
+        done: handle.done.then((response) => {
+          const errors = [
+            ...(response.error ? [response.error] : []),
+            ...(response.failures ?? []).map((failure) => `${failure.host.host}: ${failure.error}`),
+          ];
+          if (errors.length) {
+            // A completed response can report errors after partial work succeeded.
+            if (response.local_stats) this.lastSyncStats = response.local_stats;
+            void this.loadStats();
+            void this.loadStatus();
+            this.notifySyncComplete();
+            throw new Error(errors.join("\n"));
+          }
+          return response.local_stats ?? this.lastSyncStats;
+        }),
+      };
+    });
+  }
+
   triggerResync(onComplete?: () => void, onError?: (err: Error) => void): boolean {
     if (this.archiveOnly) return false;
     if (this.readOnly) {
@@ -353,7 +414,10 @@ class SyncStore {
   }
 
   private runSync(
-    syncFn: (onProgress?: (p: SyncProgress) => void) => SyncHandle,
+    syncFn: (onProgress?: (p: SyncProgress) => void) => {
+      abort: () => void;
+      done: Promise<SyncStats | null>;
+    },
     onComplete?: () => void,
     onError?: (err: Error) => void,
   ): boolean {
@@ -372,9 +436,9 @@ class SyncStore {
     });
 
     handle.done
-      .then((s: SyncStats) => {
+      .then((s: SyncStats | null) => {
         this.lastSyncError = null;
-        this.lastSyncStats = s;
+        if (s) this.lastSyncStats = s;
         void this.loadStats();
         finalizeSync();
         this.notifySyncComplete();

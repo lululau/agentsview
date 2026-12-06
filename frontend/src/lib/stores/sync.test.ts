@@ -11,6 +11,8 @@ vi.mock("../utils/telemetry.js", () => ({ reportSyncFailed: vi.fn() }));
 const api = vi.hoisted(() => ({
   triggerSync: vi.fn(),
   triggerResync: vi.fn(),
+  triggerRemoteSync: vi.fn(),
+  getRemoteHosts: vi.fn(),
   watchSession: vi.fn(),
   getSyncStatus: vi.fn(),
   getStats: vi.fn(),
@@ -33,6 +35,7 @@ const api = vi.hoisted(() => ({
 vi.mock("../api/client.js", () => ({
   triggerSync: api.triggerSync,
   triggerResync: api.triggerResync,
+  triggerRemoteSync: api.triggerRemoteSync,
   watchSession: api.watchSession,
 }));
 
@@ -52,6 +55,7 @@ vi.mock("../api/generated/index", () => ({
   },
   SyncService: {
     getApiV1SyncStatus: vi.fn(() => api.getSyncStatus()),
+    getApiV1SyncRemotes: vi.fn(() => api.getRemoteHosts()),
   },
 }));
 
@@ -97,6 +101,126 @@ function mockResyncFailure(error: Error): void {
     done: Promise.reject(error),
   });
 }
+
+describe("remote sync scope", () => {
+  afterEach(() => {
+    sync.syncing = false;
+    sync.serverVersion = null;
+    sync.lastSyncError = null;
+    sync.configuredRemoteHosts = [];
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
+
+  it("ignores an older server's host list after a server switch", async () => {
+    let resolveOld!: (value: unknown) => void;
+    api.getRemoteHosts.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveOld = resolve;
+      }),
+    );
+    api.getRemoteHosts.mockResolvedValueOnce({ hosts: [{ host: "new" }] });
+    const old = sync.loadConfiguredRemoteHosts();
+    await sync.loadConfiguredRemoteHosts();
+    resolveOld({ hosts: [{ host: "old" }] });
+    await old;
+    expect(sync.configuredRemoteHosts).toEqual(["new"]);
+  });
+
+  it("streams the selected hosts and reports a terminal error", async () => {
+    vi.spyOn(sync, "loadStatus").mockResolvedValue();
+    vi.spyOn(sync, "loadStats").mockResolvedValue();
+    api.triggerRemoteSync.mockReturnValue({
+      abort: vi.fn(),
+      done: Promise.resolve({ error: "sync blocked" }),
+    });
+    expect(sync.triggerRemoteSync(["one"], false)).toBe(true);
+    expect(api.triggerRemoteSync).toHaveBeenCalledWith(
+      { full: false, include_local: false, report_unavailable: true, hosts: [{ host: "one" }] },
+      expect.any(Function),
+    );
+    await vi.waitFor(() => expect(sync.lastSyncError).toBe("sync blocked"));
+    expect(sync.syncing).toBe(false);
+  });
+
+  it("refreshes data and reports per-host failures after a partial sync", async () => {
+    const status = vi.spyOn(sync, "loadStatus").mockResolvedValue();
+    const stats = vi.spyOn(sync, "loadStats").mockResolvedValue();
+    api.triggerRemoteSync.mockReturnValue({
+      abort: vi.fn(),
+      done: Promise.resolve({ failures: [{ host: { host: "beta" }, error: "unavailable" }] }),
+    });
+    expect(sync.triggerRemoteSync(["alpha", "beta"], true)).toBe(true);
+    await vi.waitFor(() => expect(sync.lastSyncError).toBe("beta: unavailable"));
+    expect(status).toHaveBeenCalled();
+    expect(stats).toHaveBeenCalled();
+    expect(sync.syncing).toBe(false);
+  });
+
+  it("keeps top-level and host errors and refreshes after a completed partial response", async () => {
+    const status = vi.spyOn(sync, "loadStatus").mockResolvedValue();
+    const stats = vi.spyOn(sync, "loadStats").mockResolvedValue();
+    api.triggerRemoteSync.mockReturnValue({
+      abort: vi.fn(),
+      done: Promise.resolve({
+        error: "local failed",
+        local_stats: MOCK_STATS,
+        failures: [{ host: { host: "beta" }, error: "offline" }],
+      }),
+    });
+    sync.triggerRemoteSync(["beta"], true);
+    await vi.waitFor(() => expect(sync.lastSyncError).toContain("beta: offline"));
+    expect(sync.lastSyncError).toContain("local failed");
+    expect(sync.lastSyncStats).toEqual(MOCK_STATS);
+    expect(status).toHaveBeenCalled();
+    expect(stats).toHaveBeenCalled();
+  });
+
+  it("retries a failed host listing after status recovers and removes duplicate names", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    sync.serverVersion = {} as typeof sync.serverVersion;
+    api.getRemoteHosts.mockRejectedValueOnce(new Error("offline"));
+    api.getRemoteHosts.mockResolvedValueOnce({
+      hosts: [{ host: "alpha" }, { host: "alpha" }, { host: "beta" }],
+    });
+    api.getSyncStatus.mockResolvedValue({ last_sync: "" });
+    await sync.loadConfiguredRemoteHosts();
+    await sync.loadStatus();
+    await vi.waitFor(() => expect(sync.configuredRemoteHosts).toEqual(["alpha", "beta"]));
+    expect(api.getRemoteHosts).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry a missing host-list endpoint on status polls, but retries on server switch", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    sync.serverVersion = {} as typeof sync.serverVersion;
+    api.getRemoteHosts.mockRejectedValueOnce(new api.ApiError(404, "not found"));
+    api.getSyncStatus.mockResolvedValue({ last_sync: "" });
+    await sync.loadConfiguredRemoteHosts(true);
+    await sync.loadStatus();
+    await sync.loadStatus();
+    expect(api.getRemoteHosts).toHaveBeenCalledTimes(1);
+    api.getRemoteHosts.mockResolvedValueOnce({ hosts: [{ host: "new" }] });
+    await sync.loadConfiguredRemoteHosts(true);
+    expect(sync.configuredRemoteHosts).toEqual(["new"]);
+    expect(api.getRemoteHosts).toHaveBeenCalledTimes(2);
+  });
+
+  it("retains an existing host list after a transient refresh failure", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    sync.configuredRemoteHosts = ["alpha"];
+    api.getRemoteHosts.mockRejectedValueOnce(new Error("offline"));
+    await sync.loadConfiguredRemoteHosts();
+    expect(sync.configuredRemoteHosts).toEqual(["alpha"]);
+    api.getRemoteHosts.mockResolvedValueOnce({ hosts: [] });
+    await sync.loadConfiguredRemoteHosts();
+  });
+
+  it("prevents remote sync on read-only backends", () => {
+    sync.serverVersion = { read_only: true } as typeof sync.serverVersion;
+    expect(sync.triggerRemoteSync(["one"], true)).toBe(false);
+    expect(api.triggerRemoteSync).not.toHaveBeenCalled();
+  });
+});
 
 describe("remote API version", () => {
   afterEach(() => {

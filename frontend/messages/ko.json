@@ -3222,5 +3222,8 @@
   "session_toc_search": "프롬프트 검색",
   "session_toc_no_match": "일치하는 프롬프트가 없습니다",
   "shortcuts_toggle_session_toc": "프롬프트로 이동",
-  "session_diagnostics_hide": "진단 숨기기"
+  "session_diagnostics_hide": "진단 숨기기",
+  "header_actions_sync_scope": "동기화 범위 선택",
+  "header_actions_sync_all_hosts": "전체 동기화(로컬 + 원격)",
+  "header_actions_sync_host": "{host}만 동기화"
 }

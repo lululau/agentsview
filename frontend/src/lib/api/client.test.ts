@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
-import { triggerSync, syncBrowser, connectClaudeAI } from "./client.js";
+import { triggerRemoteSync, triggerSync, syncBrowser, connectClaudeAI } from "./client.js";
 import type { SyncHandle } from "./client.js";
 import { ApiError, setAuthToken, setServerUrl } from "./runtime.js";
 import type { SyncProgress } from "./generated/index.js";
@@ -499,6 +499,23 @@ describe("triggerSync SSE parsing", () => {
     activeHandles.push(handle);
     return { handle, progress };
   }
+
+  it("requests and parses remote sync progress and its terminal response", async () => {
+    mockFetchWithStream([
+      'event: progress\ndata: {"phase":"scanning","projects_total":1,"projects_done":0,"sessions_total":0,"sessions_done":0,"messages_indexed":0}\n\n',
+      'event: done\ndata: {"failures":[{"host":{"host":"beta"},"error":"unavailable"}]}\n\n',
+    ]);
+    const progress: SyncProgress[] = [];
+    const handle = triggerRemoteSync(
+      { full: false, include_local: true, hosts: [{ host: "beta" }] },
+      (p) => progress.push(p),
+    );
+    const response = await handle.done;
+    const [, options] = vi.mocked(fetch).mock.calls[0]!;
+    expect(new Headers(options?.headers).get("Accept")).toBe("text/event-stream");
+    expect(progress[0]?.phase).toBe("scanning");
+    expect(response.failures?.[0]?.error).toBe("unavailable");
+  });
 
   it("should parse CRLF-terminated SSE frames", async () => {
     const { handle, progress } = startSync([

@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { m } from "../../i18n/index.js";
+  import { SERVER_URL_CHANGE_EVENT } from "../../api/runtime.js";
   import {
     FitStages,
     KbdBadge,
@@ -13,6 +15,7 @@
     type TopBarTab,
   } from "@kenn-io/kit-ui";
   import {
+    ChevronDownIcon,
     FileDownIcon,
     CopyIcon,
     DatabaseBackupIcon,
@@ -48,6 +51,13 @@
 
   const isMac = navigator.platform.toUpperCase().includes("MAC");
   const modKey = isMac ? "⌘" : "Ctrl";
+
+  onMount(() => {
+    const loadHosts = () => void sync.loadConfiguredRemoteHosts(true);
+    loadHosts();
+    window.addEventListener(SERVER_URL_CHANGE_EVENT, loadHosts);
+    return () => window.removeEventListener(SERVER_URL_CHANGE_EVENT, loadHosts);
+  });
 
   let showImportModal = $state(false);
   const syncingLabel = $derived(
@@ -240,6 +250,23 @@
       {/if}
       <span class="sync-label" class:collapsed={navCollapsed}>{sync.readOnly ? m.header_actions_refresh() : m.header_actions_sync()}</span>
     </button>
+    {#if sync.configuredRemoteHosts.length > 0 && !sync.readOnly && sync.serverVersion !== null}
+      <Menu align="end">
+        <MenuTrigger class="header-btn" title={m.header_actions_sync_scope()} ariaLabel={m.header_actions_sync_scope()} disabled={sync.syncing}>
+          <ChevronDownIcon size="14" aria-hidden="true" />
+        </MenuTrigger>
+        <MenuContent ariaLabel={m.header_actions_sync_scope()}>
+          <MenuItem onselect={() => sync.triggerRemoteSync(sync.configuredRemoteHosts, true)}>
+            {m.header_actions_sync_all_hosts()}
+          </MenuItem>
+          {#each sync.configuredRemoteHosts as host (host)}
+            <MenuItem onselect={() => sync.triggerRemoteSync([host], false)}>
+              {m.header_actions_sync_host({ host })}
+            </MenuItem>
+          {/each}
+        </MenuContent>
+      </Menu>
+    {/if}
     {/if}
 
     <!-- Less frequent actions live in one labeled menu instead of a row of

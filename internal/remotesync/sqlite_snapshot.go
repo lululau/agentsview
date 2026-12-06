@@ -248,6 +248,11 @@ func sqliteSnapshotTargets(targets TargetSet) map[string]struct{} {
 			out[filepath.Clean(path)] = struct{}{}
 		}
 	}
+	for _, path := range targets.Files[parser.AgentZCode] {
+		if filepath.Base(filepath.Clean(path)) == parser.ZCodeDBName {
+			out[filepath.Clean(path)] = struct{}{}
+		}
+	}
 	// Both Antigravity providers read each conversation's workspace and
 	// parent from the summary store, so its WAL must not vanish mid-transfer.
 	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI} {
@@ -270,13 +275,13 @@ func sqliteSnapshotPaths(stateDB string) []string {
 func sqliteSnapshotForArchivePath(path string) (string, bool) {
 	path = filepath.Clean(path)
 	switch filepath.Base(path) {
-	case "state.db", "threads.db", parser.AntigravitySummariesDBName:
+	case "state.db", "threads.db", parser.AntigravitySummariesDBName, parser.ZCodeDBName:
 		return path, true
-	case "state.db-wal", "threads.db-wal", parser.AntigravitySummariesDBName + "-wal":
+	case "state.db-wal", "threads.db-wal", parser.AntigravitySummariesDBName + "-wal", parser.ZCodeDBName + "-wal":
 		return strings.TrimSuffix(path, "-wal"), true
-	case "state.db-shm", "threads.db-shm", parser.AntigravitySummariesDBName + "-shm":
+	case "state.db-shm", "threads.db-shm", parser.AntigravitySummariesDBName + "-shm", parser.ZCodeDBName + "-shm":
 		return strings.TrimSuffix(path, "-shm"), true
-	case "state.db-journal", "threads.db-journal", parser.AntigravitySummariesDBName + "-journal":
+	case "state.db-journal", "threads.db-journal", parser.AntigravitySummariesDBName + "-journal", parser.ZCodeDBName + "-journal":
 		return strings.TrimSuffix(path, "-journal"), true
 	default:
 		return "", false
